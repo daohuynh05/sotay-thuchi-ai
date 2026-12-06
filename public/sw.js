@@ -1,4 +1,4 @@
-const CACHE_NAME = "sotay-thuchi-ai-v6";
+const CACHE_NAME = "sotay-thuchi-ai-v7";
 const APP_SHELL = ["/", "/apple-touch-icon.png", "/icon-192.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

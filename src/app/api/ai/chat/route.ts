@@ -1,6 +1,21 @@
 import { NextResponse } from "next/server";
 import { checkRateLimit, createInteractionWithFallback, getClientIp } from "@/lib/gemini";
 
+export interface AiAdvisorHighlight {
+  label: string;
+  value: string;
+  sub?: string;
+  tone: "positive" | "warning" | "negative" | "neutral";
+}
+
+export interface AiAdvisorStructuredReply {
+  headline: string;
+  highlights: AiAdvisorHighlight[];
+  analysisMarkdown: string;
+  actionTips: string[];
+  followUpQuestions: string[];
+}
+
 interface ChatRequestBody {
   question: string;
   history?: { role: "user" | "assistant"; content: string }[];
@@ -15,7 +30,7 @@ interface ChatRequestBody {
   };
 }
 
-function buildLocalAdvisorFallback(body: ChatRequestBody): string {
+function buildLocalAdvisorFallback(body: ChatRequestBody): AiAdvisorStructuredReply {
   const { context } = body;
   const latest = context.monthlySummary[context.monthlySummary.length - 1];
   const prev = context.monthlySummary[context.monthlySummary.length - 2];
@@ -24,37 +39,66 @@ function buildLocalAdvisorFallback(body: ChatRequestBody): string {
 
   const fmt = (n: number) => `${new Intl.NumberFormat("vi-VN").format(Math.round(n))}₫`;
 
-  const lines: string[] = [
-    `**Tóm tắt nhanh tài chính của ${context.userName}:**`,
-    `- Tổng số dư hiện tại: **${fmt(context.totalBalance)}**`,
+  const highlights: AiAdvisorHighlight[] = [
+    {
+      label: "Tổng số dư",
+      value: fmt(context.totalBalance),
+      tone: context.totalBalance >= 0 ? "positive" : "negative",
+    },
   ];
 
   if (latest) {
-    lines.push(
-      `- Kỳ gần nhất (${latest.month}): Thu **${fmt(latest.income)}**, Chi **${fmt(latest.expense)}**, Dòng tiền ròng **${latest.net >= 0 ? "+" : ""}${fmt(latest.net)}**.`
-    );
+    highlights.push({
+      label: `Dòng tiền ${latest.month}`,
+      value: `${latest.net >= 0 ? "+" : ""}${fmt(latest.net)}`,
+      sub: `Thu ${fmt(latest.income)} • Chi ${fmt(latest.expense)}`,
+      tone: latest.net >= 0 ? "positive" : "negative",
+    });
   }
+  if (topCat) {
+    highlights.push({
+      label: "Chi lớn nhất",
+      value: topCat.name,
+      sub: `${fmt(topCat.amount)} (${topCat.percent}%)`,
+      tone: topCat.percent >= 40 ? "warning" : "neutral",
+    });
+  }
+
+  const lines: string[] = [];
   if (latest && prev && prev.expense > 0) {
     const deltaPct = Math.round(((latest.expense - prev.expense) / prev.expense) * 100);
     lines.push(
-      `- So với kỳ trước (${prev.month}): chi tiêu đang ${deltaPct >= 0 ? `tăng **+${deltaPct}%**` : `giảm **${deltaPct}%**`}.`
+      `- So với kỳ trước (**${prev.month}**), tổng chi tiêu hiện đang ${
+        deltaPct >= 0 ? `tăng **+${deltaPct}%**` : `giảm **${deltaPct}%**`
+      }.`
     );
-  }
-  if (topCat) {
-    lines.push(`- Hạng mục chi nhiều nhất kỳ này: **${topCat.name}** (${fmt(topCat.amount)} — chiếm ${topCat.percent}%).`);
   }
   if (overBudgets.length > 0) {
     lines.push(
-      `- ⚠️ Ngân sách cần chú ý: ${overBudgets.map((b) => `**${b.name}** (${b.percent}%)`).join(", ")}.`
+      `- Các ngân sách cần chú ý: ${overBudgets.map((b) => `**${b.name}** (${b.percent}%)`).join(", ")}.`
     );
   } else {
-    lines.push(`- ✅ Tất cả ngân sách hiện đang trong vùng an toàn dưới 80%.`);
+    lines.push(`- Tất cả ngân sách hiện tại đều đang nằm gọn trong vùng an toàn dưới **80%**.`);
   }
-
   lines.push(
-    `\n> *Lưu ý: Chưa cấu hình \`GEMINI_API_KEY\` trên server nên đang hiển thị phân tích tự động nội bộ. Hãy thêm \`GEMINI_API_KEY\` vào \`.env.local\` để trò chuyện chuyên sâu với Gemini AI.*`
+    `> Đang hiển thị tóm tắt tự động nội bộ. Khi server có \`GEMINI_API_KEY\`, trợ lý sẽ phân tích sâu hơn theo từng câu hỏi.`
   );
-  return lines.join("\n");
+
+  return {
+    headline: `Tóm tắt sức khỏe tài chính kỳ hiện tại của ${context.userName}`,
+    highlights,
+    analysisMarkdown: lines.join("\n"),
+    actionTips: [
+      topCat
+        ? `Theo dõi sát nhóm ${topCat.name} (đang chiếm ${topCat.percent}% tổng chi) để tối ưu thêm mỗi tuần.`
+        : "Duy trì thói quen ghi chép mỗi ngày để có báo cáo nhiều tháng chính xác.",
+      "Đặt hạn mức Rollover cho các khoản chi không đều như Mua sắm hoặc Giải trí.",
+    ],
+    followUpQuestions: [
+      "So sánh biến động thu chi 3 tháng gần đây",
+      "Gợi ý cách tiết kiệm thêm 2 triệu/tháng",
+    ],
+  };
 }
 
 export async function POST(req: Request) {
@@ -74,8 +118,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Vui lòng nhập câu hỏi." }, { status: 400 });
     }
 
-    const systemInstruction = `Bạn là cố vấn tài chính cá nhân thông minh, gần gũi, nói tiếng Việt tự nhiên và súc tích.
-Dựa HOÀN TOÀN vào dữ liệu tài chính thực tế của người dùng dưới đây để trả lời câu hỏi, chỉ ra con số cụ thể (định dạng VNĐ dễ đọc), phát hiện bất thường và đưa ra 2-3 gợi ý thực tế có thể làm ngay. Không bịa số liệu ngoài dữ liệu cung cấp.
+    const systemInstruction = `Bạn là cố vấn tài chính cá nhân thông minh, gần gũi, nói tiếng Việt tự nhiên, súc tích và hiển thị đẹp trên màn hình điện thoại.
+Dựa HOÀN TOÀN vào dữ liệu tài chính thực tế của người dùng dưới đây để trả lời câu hỏi. Không bịa đặt số liệu ngoài dữ liệu cung cấp.
+
+Trả về JSON có cấu trúc chuẩn xác:
+- "headline": 1 câu kết luận ngắn gọn, rõ ý nhất (<= 110 ký tự, không dùng dấu **).
+- "highlights": 2 đến 3 thẻ chỉ số KPI nổi bật liên quan trực tiếp câu hỏi (label ngắn, value gọn kiểu "4,15tr" hoặc "+14,7tr" hoặc "-18%", sub ngắn gọn nếu cần, tone là "positive" | "warning" | "negative" | "neutral").
+- "analysisMarkdown": Phân tích chi tiết, súc tích (dùng danh sách gạch đầu dòng "- ", in đậm "**số tiền**" đúng chỗ, tối đa 4-6 dòng ngắn gọn dễ đọc trên mobile).
+- "actionTips": 2 đến 3 gợi ý hành động thực tế có thể làm ngay (mỗi gợi ý 1 câu ngắn, không dùng dấu **).
+- "followUpQuestions": 2 câu hỏi gợi ý nối tiếp ngắn gọn để người dùng chạm hỏi tiếp.
 
 DỮ LIỆU TÀI CHÍNH CỦA NGƯỜI DÙNG:
 ${JSON.stringify(body.context, null, 2)}`;
@@ -93,19 +144,76 @@ ${JSON.stringify(body.context, null, 2)}`;
       store: false,
       system_instruction: systemInstruction,
       input: prompt,
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: {
+          type: "object",
+          properties: {
+            headline: { type: "string" },
+            highlights: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  label: { type: "string" },
+                  value: { type: "string" },
+                  sub: { type: "string" },
+                  tone: { type: "string", enum: ["positive", "warning", "negative", "neutral"] },
+                },
+                required: ["label", "value", "tone"],
+              },
+            },
+            analysisMarkdown: { type: "string" },
+            actionTips: {
+              type: "array",
+              items: { type: "string" },
+            },
+            followUpQuestions: {
+              type: "array",
+              items: { type: "string" },
+            },
+          },
+          required: ["headline", "highlights", "analysisMarkdown", "actionTips", "followUpQuestions"],
+        },
+      },
     });
 
     if (!result) {
+      const structured = buildLocalAdvisorFallback(body);
       return NextResponse.json({
-        answer: buildLocalAdvisorFallback(body),
+        structured,
+        answer: `${structured.headline}\n${structured.analysisMarkdown}`,
         mode: "local-fallback",
       });
     }
 
-    const answer = (result.interaction as { output_text?: string }).output_text;
+    const raw = (result.interaction as { output_text?: string }).output_text || "{}";
+    let structured: AiAdvisorStructuredReply;
+    try {
+      const parsed = JSON.parse(raw) as Partial<AiAdvisorStructuredReply>;
+      structured = {
+        headline: parsed.headline || "Phân tích tài chính từ dữ liệu của bạn",
+        highlights: Array.isArray(parsed.highlights) ? parsed.highlights.slice(0, 4) : [],
+        analysisMarkdown: parsed.analysisMarkdown || "",
+        actionTips: Array.isArray(parsed.actionTips) ? parsed.actionTips.slice(0, 4) : [],
+        followUpQuestions: Array.isArray(parsed.followUpQuestions)
+          ? parsed.followUpQuestions.slice(0, 3)
+          : [],
+      };
+    } catch {
+      structured = {
+        headline: "Phân tích từ Trợ lý Tài chính AI",
+        highlights: [],
+        analysisMarkdown: raw,
+        actionTips: [],
+        followUpQuestions: [],
+      };
+    }
 
     return NextResponse.json({
-      answer: answer || "Xin lỗi, mình chưa thể phân tích câu hỏi này. Hãy thử hỏi cụ thể hơn nhé!",
+      structured,
+      answer: `${structured.headline}\n${structured.analysisMarkdown}`,
       mode: "gemini",
       model: result.model,
     });
