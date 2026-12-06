@@ -8,6 +8,8 @@ import {
   Cloud,
   Download,
   FileSpreadsheet,
+  FileText,
+  ImageDown,
   LayoutGrid,
   Monitor,
   Moon,
@@ -31,15 +33,24 @@ import { AppIcon } from "@/components/ui/IconPicker";
 import { THEME_PALETTES } from "@/lib/themes";
 import { db, updateSettings } from "@/lib/db";
 import {
+  exportAnalyticsReportPNG,
   exportBackupJSON,
   exportExcelWorkbook,
+  exportTransactionsCSV,
   getGoogleDriveConfig,
   importBackupJSON,
+  importTransactionsCSV,
   requestGoogleDriveAccessToken,
   restoreBackupFromGoogleDrive,
   uploadBackupToGoogleDrive,
 } from "@/lib/export-import";
-import { uid } from "@/lib/format";
+import {
+  getFiscalMonthKeyForDate,
+  getFiscalPeriodRange,
+  shiftMonthKey,
+  todayISO,
+  uid,
+} from "@/lib/format";
 import type {
   AppSettings,
   Category,
@@ -47,6 +58,7 @@ import type {
   DefaultAddAction,
   QuickTemplate,
   ThemePaletteId,
+  Transaction,
   Wallet,
   WalletType,
 } from "@/lib/types";
@@ -54,6 +66,7 @@ import type {
 interface SettingsViewProps {
   wallets: Wallet[];
   categories: Category[];
+  transactions: Transaction[];
   quickTemplates: QuickTemplate[];
   settings: AppSettings;
   onBack: () => void;
@@ -63,6 +76,7 @@ interface SettingsViewProps {
 export function SettingsView({
   wallets,
   categories,
+  transactions,
   quickTemplates,
   settings,
   onBack,
@@ -70,6 +84,7 @@ export function SettingsView({
 }: SettingsViewProps) {
   const { colorScheme, palette, setColorScheme, setPalette } = useTheme();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const csvInputRef = useRef<HTMLInputElement>(null);
 
   const [modal, setModal] = useState<"wallet" | "category" | "template" | null>(null);
   // New Wallet
@@ -148,6 +163,78 @@ export function SettingsView({
       onToast(`Đã khôi phục ${res.transactionsCount} giao dịch & ${res.walletsCount} ví!`);
     } catch (e) {
       onToast(e instanceof Error ? e.message : "Tệp JSON không hợp lệ.");
+    }
+  };
+
+  const handleImportCsv = async (file: File) => {
+    try {
+      const count = await importTransactionsCSV(file);
+      onToast(`Đã nhập thành công ${count} giao dịch từ tệp CSV!`);
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : "Tệp CSV không hợp lệ.");
+    }
+  };
+
+  const handleQuickExportPng = async () => {
+    try {
+      const currKey = getFiscalMonthKeyForDate(todayISO(), settings.paydayOfMonth);
+      const months = [-5, -4, -3, -2, -1, 0].map((d) => {
+        const key = shiftMonthKey(currKey, d);
+        return getFiscalPeriodRange(key, settings.paydayOfMonth);
+      });
+      const monthlyRows = months.map((r) => {
+        let income = 0;
+        let expense = 0;
+        for (const tx of transactions) {
+          if (tx.excludeFromReport || tx.date < r.start || tx.date > r.end) continue;
+          if (tx.type === "income") income += tx.amount;
+          else if (tx.type === "expense") expense += tx.amount;
+        }
+        return { label: r.shortLabel, income, expense, net: income - expense };
+      });
+      const totalIncome = monthlyRows.reduce((s, r) => s + r.income, 0);
+      const totalExpense = monthlyRows.reduce((s, r) => s + r.expense, 0);
+      const net = totalIncome - totalExpense;
+      const savingsRate = totalIncome > 0 ? Math.round((net / totalIncome) * 100) : 0;
+
+      const catMap = new Map(categories.map((c) => [c.id, c]));
+      const catTotals = new Map<string, number>();
+      const minStart = months[0].start;
+      const maxEnd = months[months.length - 1].end;
+      for (const tx of transactions) {
+        if (tx.excludeFromReport || tx.type !== "expense" || tx.date < minStart || tx.date > maxEnd) continue;
+        const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
+        const rootId = cat?.parentId || cat?.id || "other";
+        catTotals.set(rootId, (catTotals.get(rootId) || 0) + tx.amount);
+      }
+      const sumExp = Array.from(catTotals.values()).reduce((a, b) => a + b, 0);
+      const topCategories = Array.from(catTotals.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([id, amount]) => {
+          const c = catMap.get(id);
+          return {
+            name: c?.name || "Khác",
+            color: c?.color || "#64748b",
+            amount,
+            percent: sumExp > 0 ? Math.round((amount / sumExp) * 100) : 0,
+          };
+        });
+
+      const mode = await exportAnalyticsReportPNG({
+        title: "Báo cáo Thu – Chi 6 tháng",
+        subtitle: `${months[0].shortLabel} – ${months[months.length - 1].shortLabel}`,
+        privacyMode: settings.privacyMode,
+        totalIncome,
+        totalExpense,
+        net,
+        savingsRate,
+        monthlyRows,
+        topCategories,
+      });
+      onToast(mode === "shared" ? "Đã mở menu lưu ảnh PNG!" : "Đã tải ảnh báo cáo PNG!");
+    } catch {
+      onToast("Không thể xuất ảnh PNG lúc này.");
     }
   };
 
@@ -583,6 +670,18 @@ export function SettingsView({
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) void handleImportJson(f);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={csvInputRef}
+          type="file"
+          accept=".csv,text/csv"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void handleImportCsv(f);
+            e.target.value = "";
           }}
         />
 
@@ -610,22 +709,61 @@ export function SettingsView({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={async () => {
-            await exportExcelWorkbook();
-            onToast("Đã xuất file Excel (.xlsx) thành công!");
-          }}
-          className="w-full py-2.5 px-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 border"
-          style={{
-            backgroundColor: "var(--theme-soft)",
-            borderColor: "var(--theme-primary)",
-            color: "var(--theme-primary-strong)",
-          }}
-        >
-          <FileSpreadsheet className="w-4 h-4" />
-          Xuất bảng tính Excel (.xlsx) đầy đủ 3 sheet
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              const mode = await exportTransactionsCSV();
+              onToast(mode === "shared" ? "Đã mở lưu/chia sẻ tệp CSV!" : "Đã tải file CSV (UTF-8)!");
+            }}
+            className="py-2.5 px-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 border"
+            style={{ backgroundColor: "var(--theme-surface)", borderColor: "var(--theme-border)" }}
+          >
+            <FileText className="w-3.5 h-3.5" style={{ color: "var(--theme-primary)" }} />
+            Tải file CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => csvInputRef.current?.click()}
+            className="py-2.5 px-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 border"
+            style={{ backgroundColor: "var(--theme-surface)", borderColor: "var(--theme-border)" }}
+          >
+            <Upload className="w-3.5 h-3.5" style={{ color: "var(--theme-primary)" }} />
+            Nhập từ CSV
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              await exportExcelWorkbook();
+              onToast("Đã xuất file Excel (.xlsx) thành công!");
+            }}
+            className="py-2.5 px-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 border"
+            style={{
+              backgroundColor: "var(--theme-soft)",
+              borderColor: "var(--theme-primary)",
+              color: "var(--theme-primary-strong)",
+            }}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            Xuất Excel (.xlsx)
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleQuickExportPng()}
+            className="py-2.5 px-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 border"
+            style={{
+              backgroundColor: "var(--theme-soft)",
+              borderColor: "var(--theme-primary)",
+              color: "var(--theme-primary-strong)",
+            }}
+          >
+            <ImageDown className="w-3.5 h-3.5" />
+            Tải ảnh Báo cáo
+          </button>
+        </div>
 
         {/* Google Drive AppData Sync Panel */}
         <div

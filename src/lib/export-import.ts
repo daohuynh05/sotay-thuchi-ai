@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx";
-import { db, updateSettings } from "./db";
-import type { FullBackupPayload } from "./types";
-import { todayISO } from "./format";
+import { addMultipleTransactions, db, updateSettings } from "./db";
+import type { FullBackupPayload, Transaction } from "./types";
+import { formatMoney, nowTimeHHmm, todayISO } from "./format";
 
 export async function buildBackupPayload(): Promise<FullBackupPayload> {
   const [
@@ -181,6 +181,538 @@ export async function exportExcelWorkbook(): Promise<void> {
 
   XLSX.writeFile(wb, `sotay-thuchi-${todayISO()}.xlsx`);
   await updateSettings({ lastBackupAt: new Date().toISOString() });
+}
+
+function escapeCsvCell(value: string | number | undefined | null): string {
+  const str = String(value ?? "");
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * Trigger download or native iOS Share Sheet (for iOS PWA compatibility where <a download> is limited).
+ */
+async function deliverBlobFile(blob: Blob, filename: string, title: string): Promise<"shared" | "downloaded"> {
+  if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    try {
+      const file = new File([blob], filename, { type: blob.type });
+      if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
+        await navigator.share({ title, files: [file] });
+        return "shared";
+      }
+    } catch (err) {
+      // If user dismissed share sheet, do not force fallback error; if unsupported, fall through to download
+      if (err instanceof Error && err.name === "AbortError") {
+        return "shared";
+      }
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return "downloaded";
+}
+
+/**
+ * Export transactions as UTF-8 BOM CSV (opens cleanly in Excel & Numbers with full Vietnamese diacritics).
+ */
+export async function exportTransactionsCSV(
+  customTransactions?: Transaction[],
+  filenameSuffix?: string
+): Promise<"shared" | "downloaded"> {
+  const [wallets, categories, tags, allTx] = await Promise.all([
+    db.wallets.toArray(),
+    db.categories.toArray(),
+    db.tags.toArray(),
+    customTransactions ? Promise.resolve(customTransactions) : db.transactions.orderBy("date").reverse().toArray(),
+  ]);
+
+  const walletMap = new Map(wallets.map((w) => [w.id, w.name]));
+  const catMap = new Map(categories.map((c) => [c.id, c.name]));
+  const tagMap = new Map(tags.map((t) => [t.id, t.name]));
+
+  const headers = [
+    "Ngày",
+    "Giờ",
+    "Loại",
+    "Số tiền (VNĐ)",
+    "Ví nguồn",
+    "Ví đích",
+    "Hạng mục",
+    "Nhãn (Tags)",
+    "Ghi chú",
+    "Không tính báo cáo",
+    "Nguồn",
+  ];
+
+  const rows = allTx.map((tx) => {
+    const typeLabel =
+      tx.type === "expense"
+        ? "Chi tiêu"
+        : tx.type === "income"
+          ? "Thu nhập"
+          : tx.type === "transfer"
+            ? "Chuyển khoản"
+            : "Điều chỉnh";
+    const catText = tx.splits?.length
+      ? tx.splits.map((s) => `${catMap.get(s.categoryId) || ""}: ${s.amount}`).join(" | ")
+      : tx.categoryId
+        ? catMap.get(tx.categoryId) || ""
+        : "";
+    const tagText = tx.tagIds.map((id) => `#${tagMap.get(id) || id}`).join(" ");
+
+    return [
+      tx.date,
+      tx.time || "",
+      typeLabel,
+      tx.amount,
+      walletMap.get(tx.walletId) || tx.walletId,
+      tx.toWalletId ? walletMap.get(tx.toWalletId) || tx.toWalletId : "",
+      catText,
+      tagText,
+      tx.note,
+      tx.excludeFromReport ? "Có" : "Không",
+      tx.source || "manual",
+    ]
+      .map(escapeCsvCell)
+      .join(",");
+  });
+
+  const csvContent = "\uFEFF" + [headers.map(escapeCsvCell).join(","), ...rows].join("\r\n");
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8" });
+  const suffix = filenameSuffix ? `-${filenameSuffix}` : "";
+  const mode = await deliverBlobFile(blob, `sotay-thuchi${suffix}-${todayISO()}.csv`, "Sổ giao dịch CSV");
+  await updateSettings({ lastBackupAt: new Date().toISOString() });
+  return mode;
+}
+
+/**
+ * Import transactions from a CSV file (compatible with our exported CSV or basic spreadsheet CSVs).
+ */
+export async function importTransactionsCSV(file: File): Promise<number> {
+  const raw = (await file.text()).replace(/^\uFEFF/, "");
+  const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) throw new Error("Tệp CSV trống hoặc không có dòng dữ liệu.");
+
+  const parseCsvLine = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"' && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ",") {
+        out.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+
+  const [wallets, categories] = await Promise.all([db.wallets.toArray(), db.categories.toArray()]);
+  const defaultWalletId = wallets[0]?.id || "wal_cash";
+  const defaultExpCat = categories.find((c) => c.kind === "expense")?.id || "cat_other_exp";
+  const defaultIncCat = categories.find((c) => c.kind === "income")?.id || "cat_other_inc";
+
+  const toAdd: Omit<Transaction, "id" | "createdAt" | "updatedAt">[] = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const cols = parseCsvLine(lines[i]);
+    if (cols.length < 4) continue;
+
+    const dateVal = /^\d{4}-\d{2}-\d{2}$/.test(cols[0]) ? cols[0] : todayISO();
+    const timeVal = cols[1] || nowTimeHHmm();
+    const typeRaw = (cols[2] || "").toLowerCase();
+    const amountVal = Math.abs(Number(String(cols[3] || "0").replace(/[^0-9.-]/g, "")));
+    if (!amountVal || !Number.isFinite(amountVal)) continue;
+
+    const isIncome = typeRaw.includes("thu") || typeRaw.includes("income");
+    const isTransfer = typeRaw.includes("chuyển") || typeRaw.includes("transfer");
+    const txType: Transaction["type"] = isTransfer ? "transfer" : isIncome ? "income" : "expense";
+
+    const walletName = (cols[4] || "").toLowerCase();
+    const matchedWallet = wallets.find((w) => w.name.toLowerCase() === walletName)?.id || defaultWalletId;
+    const toWalletName = (cols[5] || "").toLowerCase();
+    const matchedToWallet = isTransfer
+      ? wallets.find((w) => w.name.toLowerCase() === toWalletName)?.id
+      : undefined;
+
+    const catName = (cols[6] || "").toLowerCase();
+    const matchedCat =
+      categories.find((c) => c.name.toLowerCase() === catName)?.id ||
+      (isIncome ? defaultIncCat : defaultExpCat);
+
+    const noteVal = cols[8] || cols[6] || "Nhập từ CSV";
+
+    toAdd.push({
+      type: txType,
+      amount: Math.round(amountVal),
+      walletId: matchedWallet,
+      toWalletId: matchedToWallet,
+      categoryId: isTransfer ? undefined : matchedCat,
+      tagIds: [],
+      note: noteVal,
+      date: dateVal,
+      time: timeVal,
+      excludeFromReport: isTransfer || (cols[9] || "").toLowerCase() === "có",
+      source: "manual",
+    });
+  }
+
+  if (toAdd.length === 0) {
+    throw new Error("Không tìm thấy dòng giao dịch hợp lệ nào trong tệp CSV.");
+  }
+
+  await addMultipleTransactions(toAdd);
+  return toAdd.length;
+}
+
+export interface ReportImagePayload {
+  title: string;
+  subtitle: string;
+  privacyMode: boolean;
+  totalIncome: number;
+  totalExpense: number;
+  net: number;
+  savingsRate: number;
+  monthlyRows: { label: string; income: number; expense: number; net: number }[];
+  topCategories: { name: string; color: string; amount: number; percent: number }[];
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+/**
+ * Generates a Retina-crisp 1080x1520 PNG Fintech Report Card using the user's ACTIVE CSS Theme Palette.
+ * Works 100% reliably on iOS Safari / iOS PWA (supports native Share -> Save to Photos) & Desktop.
+ */
+export async function exportAnalyticsReportPNG(
+  payload: ReportImagePayload
+): Promise<"shared" | "downloaded"> {
+  const styles = getComputedStyle(document.documentElement);
+  const v = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback;
+
+  const bg = v("--theme-bg", "#f6f8fa");
+  const card = v("--theme-card", "#ffffff");
+  const surface = v("--theme-surface", "#eef2f6");
+  const ink = v("--theme-ink", "#0f172a");
+  const muted = v("--theme-muted", "#64748b");
+  const border = v("--theme-border", "#e2e8f0");
+  const primary = v("--theme-primary", "#059669");
+  const accent = v("--theme-accent", "#0d9488");
+  const onPrimary = v("--theme-on-primary", "#ffffff");
+  const incomeColor = v("--finance-income", "#059669");
+  const expenseColor = v("--finance-expense", "#e11d48");
+
+  const W = 1080;
+  const H = 1520;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Trình duyệt không hỗ trợ xuất ảnh Canvas.");
+
+  const fmt = (n: number, compact = false) =>
+    payload.privacyMode ? "••••••" : formatMoney(n, "VND", compact);
+
+  // Background
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Top Gradient Banner
+  const grad = ctx.createLinearGradient(48, 48, W - 48, 260);
+  grad.addColorStop(0, primary);
+  grad.addColorStop(1, accent);
+  drawRoundedRect(ctx, 48, 48, W - 96, 210, 36);
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Decorative circles on banner
+  ctx.save();
+  ctx.globalAlpha = 0.14;
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(W - 110, 95, 95, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(W - 210, 225, 55, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Banner Text
+  ctx.fillStyle = onPrimary;
+  ctx.font = "700 24px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillText("SỔ TAY THU CHI AI • BÁO CÁO TÀI CHÍNH", 86, 108);
+
+  ctx.font = "800 44px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillText(payload.title, 86, 168);
+
+  ctx.globalAlpha = 0.9;
+  ctx.font = "500 24px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillText(`${payload.subtitle}  •  Xuất ngày ${todayISO()}`, 86, 218);
+  ctx.globalAlpha = 1;
+
+  // 3 KPI Cards
+  const kpiY = 286;
+  const kpiGap = 24;
+  const kpiW = (W - 96 - kpiGap * 2) / 3;
+  const kpiH = 158;
+  const kpis = [
+    { label: "TỔNG THU", value: fmt(payload.totalIncome, true), sub: fmt(payload.totalIncome), color: incomeColor },
+    { label: "TỔNG CHI", value: fmt(payload.totalExpense, true), sub: fmt(payload.totalExpense), color: expenseColor },
+    {
+      label: "TIẾT KIỆM",
+      value: `${payload.savingsRate}%`,
+      sub: `Ròng ${payload.net >= 0 ? "+" : ""}${fmt(payload.net, true)}`,
+      color: primary,
+    },
+  ];
+
+  kpis.forEach((k, idx) => {
+    const x = 48 + idx * (kpiW + kpiGap);
+    drawRoundedRect(ctx, x, kpiY, kpiW, kpiH, 28);
+    ctx.fillStyle = card;
+    ctx.fill();
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = k.color;
+    ctx.font = "800 21px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillText(k.label, x + 28, kpiY + 46);
+
+    ctx.fillStyle = k.color;
+    ctx.font = "800 42px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillText(k.value, x + 28, kpiY + 102);
+
+    ctx.fillStyle = muted;
+    ctx.font = "600 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillText(k.sub, x + 28, kpiY + 136);
+  });
+
+  // Dual Bar + Net Cashflow Chart Card
+  const chartCardY = 472;
+  const chartCardH = 510;
+  drawRoundedRect(ctx, 48, chartCardY, W - 96, chartCardH, 32);
+  ctx.fillStyle = card;
+  ctx.fill();
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = ink;
+  ctx.font = "800 30px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillText("Biến động Dual Thu – Chi & Dòng tiền ròng", 84, chartCardY + 56);
+
+  // Legend
+  const legendItems = [
+    { label: "Thu nhập", color: incomeColor },
+    { label: "Chi tiêu", color: expenseColor },
+    { label: "Dòng tiền ròng", color: primary },
+  ];
+  let lx = 84;
+  ctx.font = "700 21px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  for (const item of legendItems) {
+    drawRoundedRect(ctx, lx, chartCardY + 76, 18, 18, 5);
+    ctx.fillStyle = item.color;
+    ctx.fill();
+    ctx.fillStyle = muted;
+    ctx.fillText(item.label, lx + 28, chartCardY + 92);
+    lx += 195;
+  }
+
+  // Plot area
+  const plotX = 148;
+  const plotY = chartCardY + 130;
+  const plotW = W - 96 - 140;
+  const plotH = 310;
+
+  const rows = payload.monthlyRows;
+  const maxVal = Math.max(
+    1,
+    ...rows.map((r) => Math.max(r.income, r.expense, Math.abs(r.net)))
+  );
+  const niceMax = Math.ceil(maxVal / 1_000_000) * 1_000_000 || maxVal;
+
+  // Gridlines & Y labels
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 1.5;
+  ctx.font = "600 19px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  for (let g = 0; g <= 4; g++) {
+    const ratio = g / 4;
+    const gy = plotY + plotH - ratio * plotH;
+    ctx.beginPath();
+    ctx.setLineDash(g === 0 ? [] : [6, 6]);
+    ctx.moveTo(plotX, gy);
+    ctx.lineTo(plotX + plotW, gy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = muted;
+    ctx.textAlign = "right";
+    ctx.fillText(fmt(niceMax * ratio, true), plotX - 14, gy + 6);
+  }
+  ctx.textAlign = "left";
+
+  if (rows.length > 0) {
+    const stepW = plotW / rows.length;
+    const barW = Math.min(34, Math.max(12, stepW * 0.28));
+    const netPoints: { x: number; y: number }[] = [];
+
+    rows.forEach((r, i) => {
+      const cx = plotX + stepW * i + stepW / 2;
+      const incH = (r.income / niceMax) * plotH;
+      const expH = (r.expense / niceMax) * plotH;
+
+      // Income Bar
+      drawRoundedRect(ctx, cx - barW - 3, plotY + plotH - incH, barW, Math.max(4, incH), 8);
+      ctx.fillStyle = incomeColor;
+      ctx.fill();
+
+      // Expense Bar
+      drawRoundedRect(ctx, cx + 3, plotY + plotH - expH, barW, Math.max(4, expH), 8);
+      ctx.fillStyle = expenseColor;
+      ctx.fill();
+
+      // Net line point (clamped into plot area)
+      const clampedNet = Math.max(0, r.net);
+      const netY = plotY + plotH - (clampedNet / niceMax) * plotH;
+      netPoints.push({ x: cx, y: netY });
+
+      // X-axis label
+      ctx.fillStyle = muted;
+      ctx.font = "700 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(rows.length > 7 ? r.label.split("/")[0] : r.label, cx, plotY + plotH + 34);
+    });
+
+    // Net Cashflow Line
+    ctx.textAlign = "left";
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    netPoints.forEach((pt, idx) => {
+      if (idx === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    });
+    ctx.stroke();
+
+    for (const pt of netPoints) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 7, 0, Math.PI * 2);
+      ctx.fillStyle = card;
+      ctx.fill();
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = primary;
+      ctx.stroke();
+    }
+  }
+
+  // Top 5 Categories Card
+  const catCardY = 1010;
+  const catCardH = 420;
+  drawRoundedRect(ctx, 48, catCardY, W - 96, catCardH, 32);
+  ctx.fillStyle = card;
+  ctx.fill();
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = ink;
+  ctx.font = "800 30px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillText("Top hạng mục nổi bật", 84, catCardY + 56);
+
+  const topCats = payload.topCategories.slice(0, 5);
+  if (topCats.length === 0) {
+    ctx.fillStyle = muted;
+    ctx.font = "500 24px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillText("Chưa có dữ liệu hạng mục trong khoảng thời gian đã chọn.", 84, catCardY + 120);
+  } else {
+    topCats.forEach((c, idx) => {
+      const y = catCardY + 100 + idx * 62;
+      // Dot
+      ctx.beginPath();
+      ctx.arc(96, y + 6, 9, 0, Math.PI * 2);
+      ctx.fillStyle = c.color;
+      ctx.fill();
+
+      // Category name
+      ctx.fillStyle = ink;
+      ctx.font = "700 23px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillText(c.name, 120, y + 14);
+
+      // Amount & % right aligned
+      ctx.textAlign = "right";
+      ctx.fillStyle = ink;
+      ctx.font = "800 23px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.fillText(`${fmt(c.amount)} (${c.percent}%)`, W - 84, y + 14);
+      ctx.textAlign = "left";
+
+      // Progress track
+      const trackW = W - 168;
+      drawRoundedRect(ctx, 84, y + 26, trackW, 12, 6);
+      ctx.fillStyle = surface;
+      ctx.fill();
+
+      // Progress fill
+      const fillW = Math.max(12, (trackW * Math.min(100, c.percent)) / 100);
+      drawRoundedRect(ctx, 84, y + 26, fillW, 12, 6);
+      ctx.fillStyle = c.color;
+      ctx.fill();
+    });
+  }
+
+  // Footer
+  ctx.fillStyle = muted;
+  ctx.font = "600 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("Tạo bởi Sổ Tay Thu Chi AI  •  sotay-thuchi-ai.vercel.app", W / 2, H - 36);
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error("Không thể xuất tệp ảnh PNG."))),
+      "image/png",
+      1
+    );
+  });
+
+  return deliverBlobFile(blob, `baocao-thuchi-${todayISO()}.png`, "Báo cáo Thu Chi AI");
 }
 
 /**

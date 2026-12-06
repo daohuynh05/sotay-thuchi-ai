@@ -172,6 +172,7 @@ function MainAppContent() {
               tags={tags}
               settings={settings}
               onOpenAiAdvisor={() => setAiAdvisorOpen(true)}
+              onToast={showToast}
             />
           ) : null}
 
@@ -193,6 +194,7 @@ function MainAppContent() {
             <SettingsView
               wallets={wallets}
               categories={categories}
+              transactions={transactions}
               quickTemplates={quickTemplates}
               settings={settings}
               onBack={() => setActiveTab("home")}

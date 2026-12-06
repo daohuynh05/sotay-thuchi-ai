@@ -20,12 +20,15 @@ import {
   BarChart3,
   Bot,
   Check,
+  FileText,
+  ImageDown,
   LineChart as LineChartIcon,
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
 import { AmountText } from "@/components/ui/AmountText";
 import { AppIcon } from "@/components/ui/IconPicker";
+import { exportAnalyticsReportPNG, exportTransactionsCSV } from "@/lib/export-import";
 import {
   formatMoney,
   getFiscalMonthKeyForDate,
@@ -41,6 +44,7 @@ interface AnalyticsViewProps {
   tags: Tag[];
   settings: AppSettings;
   onOpenAiAdvisor: () => void;
+  onToast?: (msg: string) => void;
 }
 
 export function AnalyticsView({
@@ -49,6 +53,7 @@ export function AnalyticsView({
   tags,
   settings,
   onOpenAiAdvisor,
+  onToast,
 }: AnalyticsViewProps) {
   const currentFiscalKey = getFiscalMonthKeyForDate(todayISO(), settings.paydayOfMonth);
 
@@ -69,6 +74,7 @@ export function AnalyticsView({
   );
   const [chartStyle, setChartStyle] = useState<"dual-bar" | "dual-line">("dual-bar");
   const [breakdownKind, setBreakdownKind] = useState<"expense" | "income">("expense");
+  const [exporting, setExporting] = useState<"csv" | "png" | null>(null);
 
   const applyPreset = (count: number) => {
     setSelectedMonths(availableMonths.slice(-count).map((m) => m.key));
@@ -195,13 +201,68 @@ export function AnalyticsView({
     return { categoryBreakdown, tagBreakdown };
   }, [transactions, categories, tags, orderedSelectedRanges, breakdownKind]);
 
+  const handleDownloadCsv = async () => {
+    setExporting("csv");
+    try {
+      const selectedTx = transactions
+        .filter((tx) => orderedSelectedRanges.some((r) => tx.date >= r.start && tx.date <= r.end))
+        .sort((a, b) => (a.date < b.date ? 1 : -1));
+      const mode = await exportTransactionsCSV(selectedTx, `${selectedMonths.length}thang`);
+      onToast?.(
+        mode === "shared"
+          ? `Đã mở chia sẻ/lưu CSV (${selectedTx.length} giao dịch)!`
+          : `Đã tải tệp CSV (${selectedTx.length} giao dịch)!`
+      );
+    } catch {
+      onToast?.("Không thể xuất tệp CSV lúc này.");
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleDownloadPng = async () => {
+    setExporting("png");
+    try {
+      const mode = await exportAnalyticsReportPNG({
+        title: `Tổng hợp ${selectedMonths.length} tháng`,
+        subtitle: `${orderedSelectedRanges[0]?.shortLabel || ""} – ${orderedSelectedRanges[orderedSelectedRanges.length - 1]?.shortLabel || ""}`,
+        privacyMode: settings.privacyMode,
+        totalIncome: aggregateStats.totalIncome,
+        totalExpense: aggregateStats.totalExpense,
+        net: aggregateStats.net,
+        savingsRate: aggregateStats.savingsRate,
+        monthlyRows: dualMonthlyData.map((r) => ({
+          label: r.label,
+          income: r.income,
+          expense: r.expense,
+          net: r.net,
+        })),
+        topCategories: categoryBreakdown.slice(0, 5).map((c) => ({
+          name: c.name,
+          color: c.color,
+          amount: c.amount,
+          percent: c.percent,
+        })),
+      });
+      onToast?.(
+        mode === "shared"
+          ? "Đã mở menu lưu ảnh về Máy / chia sẻ PNG!"
+          : "Đã tải ảnh báo cáo PNG sắc nét!"
+      );
+    } catch {
+      onToast?.("Không thể xuất ảnh báo cáo PNG lúc này.");
+    } finally {
+      setExporting(null);
+    }
+  };
+
   return (
     <div className="space-y-4 pb-6">
       {/* Header */}
-      <header className="flex items-center justify-between pt-1">
-        <div>
+      <header className="flex items-center justify-between pt-1 gap-2">
+        <div className="min-w-0">
           <h1 className="text-lg font-extrabold tracking-tight">Phân tích Đa Tháng</h1>
-          <p className="text-xs" style={{ color: "var(--theme-muted)" }}>
+          <p className="text-xs truncate" style={{ color: "var(--theme-muted)" }}>
             Chọn nhiều tháng tùy ý để đối chiếu Dual Thu – Chi
           </p>
         </div>
@@ -218,6 +279,38 @@ export function AnalyticsView({
           Hỏi AI
         </button>
       </header>
+
+      {/* Quick Export Bar: Download PNG Report Image & Download CSV */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          disabled={exporting !== null}
+          onClick={() => void handleDownloadPng()}
+          className="py-2.5 px-3 rounded-2xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+          style={{
+            backgroundColor: "var(--theme-soft)",
+            borderColor: "var(--theme-primary)",
+            color: "var(--theme-primary-strong)",
+          }}
+        >
+          <ImageDown className="w-4 h-4 shrink-0" />
+          {exporting === "png" ? "Đang tạo ảnh..." : "Tải ảnh báo cáo PNG"}
+        </button>
+        <button
+          type="button"
+          disabled={exporting !== null}
+          onClick={() => void handleDownloadCsv()}
+          className="py-2.5 px-3 rounded-2xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+          style={{
+            backgroundColor: "var(--theme-card)",
+            borderColor: "var(--theme-border)",
+            color: "var(--theme-ink)",
+          }}
+        >
+          <FileText className="w-4 h-4 shrink-0" style={{ color: "var(--theme-primary)" }} />
+          {exporting === "csv" ? "Đang xuất..." : `Tải CSV (${selectedMonths.length}T)`}
+        </button>
+      </div>
 
       {/* Multi-Month Picker Card */}
       <section
