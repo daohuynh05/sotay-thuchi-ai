@@ -35,6 +35,9 @@ import {
   exportExcelWorkbook,
   getGoogleDriveConfig,
   importBackupJSON,
+  requestGoogleDriveAccessToken,
+  restoreBackupFromGoogleDrive,
+  uploadBackupToGoogleDrive,
 } from "@/lib/export-import";
 import { uid } from "@/lib/format";
 import type {
@@ -84,7 +87,45 @@ export function SettingsView({
   const [tAmount, setTAmount] = useState("45000");
   const [tCatId, setTCatId] = useState("cat_food_coffee");
 
+  const [driveBusy, setDriveBusy] = useState<"upload" | "restore" | null>(null);
+  const [driveToken, setDriveToken] = useState<string | null>(null);
+
   const driveConfig = getGoogleDriveConfig();
+
+  const ensureDriveToken = async (): Promise<string> => {
+    if (driveToken) return driveToken;
+    const { accessToken } = await requestGoogleDriveAccessToken();
+    setDriveToken(accessToken);
+    return accessToken;
+  };
+
+  const handleDriveUpload = async () => {
+    setDriveBusy("upload");
+    try {
+      const token = await ensureDriveToken();
+      await uploadBackupToGoogleDrive(token);
+      onToast("Đã sao lưu toàn bộ dữ liệu lên Google Drive cá nhân!");
+    } catch (e) {
+      setDriveToken(null);
+      onToast(e instanceof Error ? e.message : "Sao lưu Google Drive thất bại.");
+    } finally {
+      setDriveBusy(null);
+    }
+  };
+
+  const handleDriveRestore = async () => {
+    setDriveBusy("restore");
+    try {
+      const token = await ensureDriveToken();
+      const res = await restoreBackupFromGoogleDrive(token);
+      onToast(`Đã khôi phục ${res.transactionsCount} giao dịch & ${res.walletsCount} ví từ Google Drive!`);
+    } catch (e) {
+      setDriveToken(null);
+      onToast(e instanceof Error ? e.message : "Khôi phục Google Drive thất bại.");
+    } finally {
+      setDriveBusy(null);
+    }
+  };
 
   const moveWidget = async (idx: number, delta: -1 | 1) => {
     const next = [...settings.homeWidgets];
@@ -586,18 +627,18 @@ export function SettingsView({
           Xuất bảng tính Excel (.xlsx) đầy đủ 3 sheet
         </button>
 
-        {/* Google Drive AppData Adapter Status */}
+        {/* Google Drive AppData Sync Panel */}
         <div
-          className="p-3 rounded-2xl border space-y-1.5"
+          className="p-3.5 rounded-2xl border space-y-2.5"
           style={{ backgroundColor: "var(--theme-surface)", borderColor: "var(--theme-border)" }}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold flex items-center gap-1.5">
-              <Cloud className="w-4 h-4" style={{ color: "var(--theme-primary)" }} />
-              Đồng bộ Google Drive Cá Nhân (AppData)
+              <Cloud className="w-4 h-4 shrink-0" style={{ color: "var(--theme-primary)" }} />
+              Đồng bộ Google Drive Cá Nhân
             </span>
             <span
-              className="text-[10px] font-bold px-2 py-0.5 rounded-full"
+              className="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0"
               style={{
                 backgroundColor: driveConfig.configured
                   ? "var(--finance-income-soft)"
@@ -605,14 +646,61 @@ export function SettingsView({
                 color: driveConfig.configured ? "var(--finance-income)" : "var(--theme-muted)",
               }}
             >
-              {driveConfig.configured ? "Sẵn sàng" : "Chưa cấu hình OAuth"}
+              {driveConfig.configured
+                ? settings.googleDriveConnectedEmail
+                  ? "Đã kết nối"
+                  : "Sẵn sàng"
+                : "Chưa có Client ID"}
             </span>
           </div>
-          <p className="text-[11px] leading-relaxed" style={{ color: "var(--theme-muted)" }}>
-            {driveConfig.configured
-              ? "Tầng Google Drive AppData đã sẵn sàng đồng bộ bản sao lưu vào thư mục ẩn riêng tư trên Drive của từng người dùng."
-              : "Tầng Adapter Google Drive AppData đã được tích hợp sẵn trong mã nguồn. Khi deploy, chỉ cần điền NEXT_PUBLIC_GOOGLE_DRIVE_CLIENT_ID vào .env.local để kích hoạt."}
-          </p>
+
+          {driveConfig.configured ? (
+            <>
+              <p className="text-[11px] leading-relaxed" style={{ color: "var(--theme-muted)" }}>
+                {settings.googleDriveConnectedEmail
+                  ? `Tài khoản: ${settings.googleDriveConnectedEmail}. Dữ liệu lưu trong thư mục AppData ẩn riêng tư trên Drive của bạn.`
+                  : "Đăng nhập Google để sao lưu & khôi phục dữ liệu giữa các điện thoại/máy tính qua thư mục AppData riêng tư."}
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={driveBusy !== null}
+                  onClick={() => void handleDriveUpload()}
+                  className="py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  style={{
+                    backgroundColor: "var(--theme-primary)",
+                    color: "var(--theme-on-primary)",
+                  }}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  {driveBusy === "upload" ? "Đang lưu..." : "Lưu lên Drive"}
+                </button>
+                <button
+                  type="button"
+                  disabled={driveBusy !== null}
+                  onClick={() => void handleDriveRestore()}
+                  className="py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border disabled:opacity-50"
+                  style={{
+                    backgroundColor: "var(--theme-card)",
+                    borderColor: "var(--theme-border)",
+                  }}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {driveBusy === "restore" ? "Đang tải..." : "Khôi phục Drive"}
+                </button>
+              </div>
+              {settings.lastBackupAt ? (
+                <div className="text-[10px]" style={{ color: "var(--theme-muted)" }}>
+                  Lần sao lưu gần nhất: {new Date(settings.lastBackupAt).toLocaleString("vi-VN")}
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <p className="text-[11px] leading-relaxed" style={{ color: "var(--theme-muted)" }}>
+              Thêm biến môi trường <code>NEXT_PUBLIC_GOOGLE_DRIVE_CLIENT_ID</code> trên Vercel (hoặc{" "}
+              <code>.env.local</code>) để bật nút đăng nhập & đồng bộ 1 chạm lên Google Drive cá nhân cho mọi người dùng.
+            </p>
+          )}
         </div>
 
         <button

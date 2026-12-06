@@ -196,11 +196,92 @@ export interface DriveSyncStatus {
 }
 
 export function getGoogleDriveConfig(): DriveSyncStatus {
-  const clientId = process.env.NEXT_PUBLIC_GOOGLE_DRIVE_CLIENT_ID;
+  const envClientId = process.env.NEXT_PUBLIC_GOOGLE_DRIVE_CLIENT_ID?.trim();
+  let localClientId = "";
+  if (typeof window !== "undefined") {
+    try {
+      localClientId = localStorage.getItem("google_drive_client_id")?.trim() || "";
+    } catch {
+      // ignore
+    }
+  }
+  const clientId = envClientId || localClientId;
   return {
-    configured: Boolean(clientId && clientId.trim().length > 10),
+    configured: Boolean(clientId && clientId.length > 10),
     clientId,
   };
+}
+
+let gisLoadPromise: Promise<void> | null = null;
+
+function loadGoogleIdentityScript(): Promise<void> {
+  if (typeof window === "undefined") return Promise.reject(new Error("Client only"));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  if ((window as any).google?.accounts?.oauth2) return Promise.resolve();
+  if (!gisLoadPromise) {
+    gisLoadPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("Không thể tải Google Identity Services."));
+      document.head.appendChild(script);
+    });
+  }
+  return gisLoadPromise;
+}
+
+export async function requestGoogleDriveAccessToken(): Promise<{
+  accessToken: string;
+  email: string | null;
+}> {
+  const cfg = getGoogleDriveConfig();
+  if (!cfg.configured || !cfg.clientId) {
+    throw new Error("Chưa cấu hình NEXT_PUBLIC_GOOGLE_DRIVE_CLIENT_ID.");
+  }
+
+  await loadGoogleIdentityScript();
+
+  const accessToken = await new Promise<string>((resolve, reject) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const oauth2 = (window as any).google?.accounts?.oauth2;
+    if (!oauth2) {
+      reject(new Error("Google OAuth2 chưa sẵn sàng."));
+      return;
+    }
+    const client = oauth2.initTokenClient({
+      client_id: cfg.clientId,
+      scope:
+        "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.email",
+      callback: (resp: { access_token?: string; error?: string; error_description?: string }) => {
+        if (resp.error || !resp.access_token) {
+          reject(new Error(resp.error_description || resp.error || "Đăng nhập Google bị hủy."));
+          return;
+        }
+        resolve(resp.access_token);
+      },
+    });
+    client.requestAccessToken({ prompt: "" });
+  });
+
+  let email: string | null = null;
+  try {
+    const uRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (uRes.ok) {
+      const info = (await uRes.json()) as { email?: string };
+      email = info.email || null;
+    }
+  } catch {
+    // optional email display
+  }
+
+  if (email) {
+    await updateSettings({ googleDriveConnectedEmail: email });
+  }
+  return { accessToken, email };
 }
 
 export async function uploadBackupToGoogleDrive(accessToken: string): Promise<{ fileId: string; syncedAt: string }> {
