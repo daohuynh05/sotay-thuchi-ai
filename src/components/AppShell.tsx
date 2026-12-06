@@ -125,7 +125,7 @@ function MainAppContent() {
       {/* Mobile-first App Frame (edge-to-edge on phone, centered clean phone container on desktop) */}
       <div className="w-full max-w-md min-h-dvh flex flex-col relative">
         {/* Scrollable Content */}
-        <main className="flex-1 px-4 pt-3 pb-24">
+        <main className="flex-1 px-4 pt-safe pb-24">
           {activeTab === "home" ? (
             <HomeView
               wallets={wallets}

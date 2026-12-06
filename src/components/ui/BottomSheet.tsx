@@ -34,6 +34,31 @@ export function BottomSheet({ open, onClose, title, subtitle, children }: Bottom
     }
   }, [open]);
 
+  // Adapt sheet height & bottom offset when iOS Safari / PWA virtual keyboard opens
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog || typeof window === "undefined" || !window.visualViewport) return;
+
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      const keyboardHeight = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      const maxH = Math.max(260, Math.floor(vv.height * 0.9));
+      dialog.style.setProperty("--sheet-max-h", `${maxH}px`);
+      dialog.style.setProperty("--keyboard-offset", `${keyboardHeight}px`);
+    };
+
+    syncViewport();
+    vv.addEventListener("resize", syncViewport);
+    vv.addEventListener("scroll", syncViewport);
+
+    return () => {
+      vv.removeEventListener("resize", syncViewport);
+      vv.removeEventListener("scroll", syncViewport);
+      dialog.style.removeProperty("--sheet-max-h");
+      dialog.style.removeProperty("--keyboard-offset");
+    };
+  }, [open]);
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -125,8 +150,8 @@ export function BottomSheet({ open, onClose, title, subtitle, children }: Bottom
         </button>
       </div>
 
-      {/* Scrollable Body */}
-      <div className="overflow-y-auto px-5 py-4 pb-safe flex-1">{children}</div>
+      {/* Scrollable Body (iOS PWA touch-scroll safe) */}
+      <div className="sheet-scroll-body px-5 py-4 pb-sheet-safe">{children}</div>
     </dialog>
   );
 }

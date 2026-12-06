@@ -1,4 +1,4 @@
-const CACHE_NAME = "sotay-thuchi-ai-v1";
+const CACHE_NAME = "sotay-thuchi-ai-v2";
 const APP_SHELL = ["/", "/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
