@@ -1,0 +1,299 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   Modern Web Guidance: color-scheme on :root mapped to <meta name="color-scheme">
+   Supports system preference by default, plus explicit light/dark overrides
+   and 6 theme palettes that dynamically recolor UI + SVG Illustrations!
+   ========================================================================== */
+
+:root {
+  color-scheme: light dark;
+
+  /* Base Light Surface Tokens */
+  --theme-bg: #f6f8fa;
+  --theme-surface: #eef2f6;
+  --theme-card: #ffffff;
+  --theme-ink: #0f172a;
+  --theme-muted: #64748b;
+  --theme-border: #e2e8f0;
+
+  /* Semantic Finance Tokens (paired with icons/signs, never color alone) */
+  --finance-income: #059669;
+  --finance-income-soft: #d1fae5;
+  --finance-expense: #e11d48;
+  --finance-expense-soft: #ffe4e6;
+  --finance-transfer: #2563eb;
+  --finance-transfer-soft: #dbeafe;
+  --finance-warning: #d97706;
+  --finance-warning-soft: #fef3c7;
+
+  /* Default Palette: Emerald */
+  --theme-primary: #059669;
+  --theme-primary-strong: #047857;
+  --theme-accent: #0d9488;
+  --theme-soft: #d1fae5;
+  --theme-on-primary: #ffffff;
+
+  accent-color: var(--theme-primary);
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+/* Dark surface overrides (both system dark and manual dark override) */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme="light"]) {
+    --theme-bg: #0b101b;
+    --theme-surface: #131b2b;
+    --theme-card: #182235;
+    --theme-ink: #f1f5f9;
+    --theme-muted: #94a3b8;
+    --theme-border: #26334a;
+
+    --finance-income: #34d399;
+    --finance-income-soft: #064e3b;
+    --finance-expense: #fb7185;
+    --finance-expense-soft: #4c0519;
+    --finance-transfer: #60a5fa;
+    --finance-transfer-soft: #1e3a8a;
+    --finance-warning: #fbbf24;
+    --finance-warning-soft: #451a03;
+  }
+}
+
+:root[data-scheme="dark"] {
+  --theme-bg: #0b101b;
+  --theme-surface: #131b2b;
+  --theme-card: #182235;
+  --theme-ink: #f1f5f9;
+  --theme-muted: #94a3b8;
+  --theme-border: #26334a;
+
+  --finance-income: #34d399;
+  --finance-income-soft: #064e3b;
+  --finance-expense: #fb7185;
+  --finance-expense-soft: #4c0519;
+  --finance-transfer: #60a5fa;
+  --finance-transfer-soft: #1e3a8a;
+  --finance-warning: #fbbf24;
+  --finance-warning-soft: #451a03;
+}
+
+/* ==========================================================================
+   6 Curated Palettes (Light + Dark Variants) — drives UI & SVG Illustrations
+   ========================================================================== */
+
+/* 1. Emerald (default) */
+:root[data-palette="emerald"] {
+  --theme-primary: #059669;
+  --theme-primary-strong: #047857;
+  --theme-accent: #0d9488;
+  --theme-soft: #d1fae5;
+  --theme-on-primary: #ffffff;
+}
+:root[data-palette="emerald"][data-scheme="dark"] {
+  --theme-primary: #10b981;
+  --theme-primary-strong: #34d399;
+  --theme-accent: #2dd4bf;
+  --theme-soft: #064e3b;
+  --theme-on-primary: #022c22;
+}
+
+/* 2. Ocean */
+:root[data-palette="ocean"] {
+  --theme-primary: #2563eb;
+  --theme-primary-strong: #1d4ed8;
+  --theme-accent: #0284c7;
+  --theme-soft: #dbeafe;
+  --theme-on-primary: #ffffff;
+}
+:root[data-palette="ocean"][data-scheme="dark"] {
+  --theme-primary: #3b82f6;
+  --theme-primary-strong: #60a5fa;
+  --theme-accent: #38bdf8;
+  --theme-soft: #172554;
+  --theme-on-primary: #ffffff;
+}
+
+/* 3. Terracotta */
+:root[data-palette="terracotta"] {
+  --theme-primary: #ea580c;
+  --theme-primary-strong: #c2410c;
+  --theme-accent: #d97706;
+  --theme-soft: #ffedd5;
+  --theme-on-primary: #ffffff;
+}
+:root[data-palette="terracotta"][data-scheme="dark"] {
+  --theme-primary: #f97316;
+  --theme-primary-strong: #fb923c;
+  --theme-accent: #fbbf24;
+  --theme-soft: #431407;
+  --theme-on-primary: #ffffff;
+}
+
+/* 4. Violet */
+:root[data-palette="violet"] {
+  --theme-primary: #7c3aed;
+  --theme-primary-strong: #6d28d9;
+  --theme-accent: #6366f1;
+  --theme-soft: #ede9fe;
+  --theme-on-primary: #ffffff;
+}
+:root[data-palette="violet"][data-scheme="dark"] {
+  --theme-primary: #8b5cf6;
+  --theme-primary-strong: #a78bfa;
+  --theme-accent: #818cf8;
+  --theme-soft: #2e1065;
+  --theme-on-primary: #ffffff;
+}
+
+/* 5. Sakura */
+:root[data-palette="sakura"] {
+  --theme-primary: #e11d48;
+  --theme-primary-strong: #be123c;
+  --theme-accent: #ec4899;
+  --theme-soft: #ffe4e6;
+  --theme-on-primary: #ffffff;
+}
+:root[data-palette="sakura"][data-scheme="dark"] {
+  --theme-primary: #f43f5e;
+  --theme-primary-strong: #fb7185;
+  --theme-accent: #f472b6;
+  --theme-soft: #4c0519;
+  --theme-on-primary: #ffffff;
+}
+
+/* 6. Slate (Monochrome Apple Fintech) */
+:root[data-palette="slate"] {
+  --theme-primary: #0f172a;
+  --theme-primary-strong: #1e293b;
+  --theme-accent: #475569;
+  --theme-soft: #e2e8f0;
+  --theme-on-primary: #ffffff;
+}
+:root[data-palette="slate"][data-scheme="dark"] {
+  --theme-primary: #e2e8f0;
+  --theme-primary-strong: #f8fafc;
+  --theme-accent: #94a3b8;
+  --theme-soft: #1e293b;
+  --theme-on-primary: #0f172a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="emerald"]:not([data-scheme="light"]) {
+    --theme-primary: #10b981;
+    --theme-primary-strong: #34d399;
+    --theme-accent: #2dd4bf;
+    --theme-soft: #064e3b;
+    --theme-on-primary: #022c22;
+  }
+  :root[data-palette="ocean"]:not([data-scheme="light"]) {
+    --theme-primary: #3b82f6;
+    --theme-primary-strong: #60a5fa;
+    --theme-accent: #38bdf8;
+    --theme-soft: #172554;
+    --theme-on-primary: #ffffff;
+  }
+  :root[data-palette="terracotta"]:not([data-scheme="light"]) {
+    --theme-primary: #f97316;
+    --theme-primary-strong: #fb923c;
+    --theme-accent: #fbbf24;
+    --theme-soft: #431407;
+    --theme-on-primary: #ffffff;
+  }
+  :root[data-palette="violet"]:not([data-scheme="light"]) {
+    --theme-primary: #8b5cf6;
+    --theme-primary-strong: #a78bfa;
+    --theme-accent: #818cf8;
+    --theme-soft: #2e1065;
+    --theme-on-primary: #ffffff;
+  }
+  :root[data-palette="sakura"]:not([data-scheme="light"]) {
+    --theme-primary: #f43f5e;
+    --theme-primary-strong: #fb7185;
+    --theme-accent: #f472b6;
+    --theme-soft: #4c0519;
+    --theme-on-primary: #ffffff;
+  }
+  :root[data-palette="slate"]:not([data-scheme="light"]) {
+    --theme-primary: #e2e8f0;
+    --theme-primary-strong: #f8fafc;
+    --theme-accent: #94a3b8;
+    --theme-soft: #1e293b;
+    --theme-on-primary: #0f172a;
+  }
+}
+
+html,
+body {
+  background-color: var(--theme-bg);
+  color: var(--theme-ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native <dialog> Bottom Sheet — Modern Web Guidance compliant */
+dialog.bottom-sheet-dialog {
+  margin: auto auto 0 auto;
+  padding: 0;
+  width: 100%;
+  max-width: 448px;
+  max-height: 92dvh;
+  border: none;
+  border-radius: 24px 24px 0 0;
+  background-color: var(--theme-card);
+  color: var(--theme-ink);
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.22);
+  overflow: hidden;
+}
+
+dialog.bottom-sheet-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  animation: sheetSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+dialog.bottom-sheet-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.bottom-sheet-dialog::backdrop {
+  background: rgba(2, 6, 23, 0.52);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Safe area padding for iOS notch / Home bar */
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* Subtle custom scrollbar without breaking modern scrollbar-color */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
