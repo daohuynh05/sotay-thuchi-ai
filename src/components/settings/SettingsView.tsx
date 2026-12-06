@@ -14,6 +14,7 @@ import {
   Monitor,
   Moon,
   Palette,
+  Pencil,
   Plus,
   RotateCcw,
   Sun,
@@ -97,10 +98,68 @@ export function SettingsView({
   const [cKind, setCKind] = useState<"expense" | "income">("expense");
   const [cParent, setCParent] = useState("");
 
-  // New Quick Template
+  // Add / Edit Quick Template
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
   const [tName, setTName] = useState("");
+  const [tType, setTType] = useState<"expense" | "income">("expense");
   const [tAmount, setTAmount] = useState("45000");
+  const [tWalletId, setTWalletId] = useState("");
   const [tCatId, setTCatId] = useState("cat_food_coffee");
+  const [tNote, setTNote] = useState("");
+  const [tIcon, setTIcon] = useState("Coffee");
+
+  const TEMPLATE_ICONS = [
+    "Coffee",
+    "Utensils",
+    "Croissant",
+    "Fuel",
+    "Navigation",
+    "Car",
+    "ShoppingBag",
+    "ShoppingBasket",
+    "Zap",
+    "Home",
+    "Smartphone",
+    "Dumbbell",
+    "Gift",
+    "Briefcase",
+    "Award",
+    "Sparkles",
+  ];
+
+  const openCreateTemplate = () => {
+    setEditingTemplateId(null);
+    setTName("");
+    setTType("expense");
+    setTAmount("45000");
+    setTWalletId(wallets[0]?.id || "wal_cash");
+    setTCatId(categories.find((c) => c.kind === "expense")?.id || "cat_food_coffee");
+    setTNote("");
+    setTIcon("Coffee");
+    setModal("template");
+  };
+
+  const openEditTemplate = (tpl: QuickTemplate) => {
+    setEditingTemplateId(tpl.id);
+    setTName(tpl.name);
+    setTType(tpl.type);
+    setTAmount(String(tpl.amount));
+    setTWalletId(wallets.some((w) => w.id === tpl.walletId) ? tpl.walletId : wallets[0]?.id || "");
+    setTCatId(tpl.categoryId);
+    setTNote(tpl.note || "");
+    setTIcon(tpl.icon || "Zap");
+    setModal("template");
+  };
+
+  const moveTemplate = async (idx: number, delta: -1 | 1) => {
+    const ordered = [...quickTemplates].sort((a, b) => a.order - b.order);
+    const target = idx + delta;
+    if (target < 0 || target >= ordered.length) return;
+    [ordered[idx], ordered[target]] = [ordered[target], ordered[idx]];
+    await Promise.all(
+      ordered.map((tpl, i) => db.quickTemplates.update(tpl.id, { order: i + 1 }))
+    );
+  };
 
   const [driveBusy, setDriveBusy] = useState<"upload" | "restore" | null>(null);
   const [driveToken, setDriveToken] = useState<string | null>(null);
@@ -285,25 +344,35 @@ export function SettingsView({
     onToast("Đã thêm hạng mục tùy chỉnh!");
   };
 
-  const handleAddTemplate = async (e: React.FormEvent) => {
+  const handleSaveTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tName.trim() || Number(tAmount) <= 0) return;
-    const cat = categories.find((c) => c.id === tCatId);
-    await db.quickTemplates.add({
-      id: uid("tpl"),
+    const targetWallet = tWalletId || wallets[0]?.id || "wal_cash";
+    const payload = {
       name: tName.trim(),
-      type: "expense",
-      amount: Number(tAmount),
-      walletId: wallets[0]?.id || "wal_cash",
+      type: tType,
+      amount: Math.round(Number(tAmount)),
+      walletId: targetWallet,
       categoryId: tCatId,
-      tagIds: [],
-      note: tName.trim(),
-      icon: cat?.icon || "Zap",
-      order: quickTemplates.length + 1,
-    });
+      tagIds: [] as string[],
+      note: tNote.trim() || tName.trim(),
+      icon: tIcon || "Zap",
+    };
+
+    if (editingTemplateId) {
+      await db.quickTemplates.update(editingTemplateId, payload);
+      onToast(`Đã cập nhật mẫu "${payload.name}"!`);
+    } else {
+      await db.quickTemplates.add({
+        id: uid("tpl"),
+        ...payload,
+        order: quickTemplates.length + 1,
+      });
+      onToast(`Đã thêm mẫu ghi nhanh "${payload.name}"!`);
+    }
+    setEditingTemplateId(null);
     setTName("");
     setModal(null);
-    onToast("Đã thêm mẫu ghi nhanh 1 chạm!");
   };
 
   const schemeOptions: { id: ColorSchemePreference; label: string; icon: React.ReactNode }[] = [
@@ -637,7 +706,7 @@ export function SettingsView({
           </button>
           <button
             type="button"
-            onClick={() => setModal("template")}
+            onClick={openCreateTemplate}
             className="py-2.5 px-3 rounded-2xl text-xs font-bold border flex items-center justify-center gap-1.5"
             style={{ backgroundColor: "var(--theme-surface)", borderColor: "var(--theme-border)" }}
           >
@@ -645,6 +714,138 @@ export function SettingsView({
             Thêm Mẫu nhanh
           </button>
         </div>
+      </section>
+
+      {/* 4b. Quick Templates Full Manager (Edit, Reorder, Delete) */}
+      <section
+        className="rounded-3xl p-4 border space-y-3"
+        style={{ backgroundColor: "var(--theme-card)", borderColor: "var(--theme-border)" }}
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4" style={{ color: "var(--theme-primary)" }} />
+            <div>
+              <h2 className="text-sm font-extrabold">Mẫu Ghi nhanh 1 chạm ({quickTemplates.length})</h2>
+              <p className="text-[11px]" style={{ color: "var(--theme-muted)" }}>
+                Sửa tên, số tiền, ví, hạng mục, icon hoặc đổi thứ tự
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={openCreateTemplate}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold shrink-0"
+            style={{ backgroundColor: "var(--theme-soft)", color: "var(--theme-primary-strong)" }}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Thêm
+          </button>
+        </div>
+
+        {quickTemplates.length === 0 ? (
+          <p className="text-xs text-center py-3" style={{ color: "var(--theme-muted)" }}>
+            Chưa có mẫu ghi nhanh nào. Bấm &ldquo;Thêm&rdquo; để tạo nút 1 chạm cho khoản hay tiêu.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {[...quickTemplates]
+              .sort((a, b) => a.order - b.order)
+              .map((tpl, idx, arr) => {
+                const walletName = wallets.find((w) => w.id === tpl.walletId)?.name || "";
+                const catName = categories.find((c) => c.id === tpl.categoryId)?.name || "";
+                return (
+                  <div
+                    key={tpl.id}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-2xl"
+                    style={{ backgroundColor: "var(--theme-surface)" }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openEditTemplate(tpl)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                    >
+                      <span
+                        className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: "var(--theme-soft)",
+                          color: "var(--theme-primary-strong)",
+                        }}
+                      >
+                        <AppIcon name={tpl.icon} className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold truncate">{tpl.name}</div>
+                        <div className="text-[11px] truncate" style={{ color: "var(--theme-muted)" }}>
+                          <span
+                            className="font-bold"
+                            style={{
+                              color:
+                                tpl.type === "income"
+                                  ? "var(--finance-income)"
+                                  : "var(--finance-expense)",
+                            }}
+                          >
+                            <AmountText
+                              amount={tpl.type === "income" ? tpl.amount : -tpl.amount}
+                              privacyMode={settings.privacyMode}
+                              compact
+                              showSign
+                            />
+                          </span>
+                          {walletName ? ` • ${walletName}` : ""}
+                          {catName ? ` • ${catName}` : ""}
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        aria-label="Đưa mẫu lên"
+                        onClick={() => void moveTemplate(idx, -1)}
+                        className="p-1.5 rounded-lg disabled:opacity-30"
+                        style={{ backgroundColor: "var(--theme-card)" }}
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === arr.length - 1}
+                        aria-label="Đưa mẫu xuống"
+                        onClick={() => void moveTemplate(idx, 1)}
+                        className="p-1.5 rounded-lg disabled:opacity-30"
+                        style={{ backgroundColor: "var(--theme-card)" }}
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Sửa mẫu ${tpl.name}`}
+                        onClick={() => openEditTemplate(tpl)}
+                        className="p-1.5 rounded-lg"
+                        style={{ backgroundColor: "var(--theme-card)", color: "var(--theme-primary)" }}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Xóa mẫu ${tpl.name}`}
+                        onClick={async () => {
+                          await db.quickTemplates.delete(tpl.id);
+                          onToast(`Đã xóa mẫu "${tpl.name}"`);
+                        }}
+                        className="p-1.5 rounded-lg"
+                        style={{ backgroundColor: "var(--theme-card)", color: "var(--finance-expense)" }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        )}
       </section>
 
       {/* 5. Backup, Export & Personal Google Drive Sync */}
@@ -951,46 +1152,160 @@ export function SettingsView({
         </form>
       </BottomSheet>
 
-      <BottomSheet open={modal === "template"} onClose={() => setModal(null)} title="Thêm Mẫu ghi nhanh 1 chạm">
-        <form onSubmit={handleAddTemplate} className="space-y-3.5">
-          <input
-            type="text"
-            required
-            placeholder="Tên mẫu (VD: Trà sữa chiều, Đổ xăng đầy bình)"
-            value={tName}
-            onChange={(e) => setTName(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl text-sm border outline-none"
-            style={{ backgroundColor: "var(--theme-surface)", borderColor: "var(--theme-border)" }}
-          />
-          <input
-            type="number"
-            required
-            placeholder="Số tiền mặc định (VNĐ)"
-            value={tAmount}
-            onChange={(e) => setTAmount(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl text-sm tabular-nums border outline-none"
-            style={{ backgroundColor: "var(--theme-surface)", borderColor: "var(--theme-border)" }}
-          />
-          <select
-            value={tCatId}
-            onChange={(e) => setTCatId(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl text-sm border outline-none"
-            style={{ backgroundColor: "var(--theme-surface)", borderColor: "var(--theme-border)" }}
-          >
-            {categories
-              .filter((c) => c.kind === "expense")
-              .map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.parentId ? `↳ ${c.name}` : c.name}
-                </option>
-              ))}
-          </select>
+      <BottomSheet
+        open={modal === "template"}
+        onClose={() => {
+          setModal(null);
+          setEditingTemplateId(null);
+        }}
+        title={editingTemplateId ? "Chỉnh sửa Mẫu ghi nhanh" : "Thêm Mẫu ghi nhanh 1 chạm"}
+        subtitle="Chạm 1 lần ngoài Trang chủ để ghi thẳng giao dịch này"
+      >
+        <form onSubmit={handleSaveTemplate} className="space-y-3.5">
+          <div className="grid grid-cols-2 gap-2">
+            {(["expense", "income"] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => {
+                  setTType(k);
+                  const first = categories.find((c) => c.kind === k);
+                  if (first) setTCatId(first.id);
+                }}
+                className="py-2 rounded-xl text-xs font-bold"
+                style={{
+                  backgroundColor:
+                    tType === k
+                      ? k === "income"
+                        ? "var(--finance-income)"
+                        : "var(--finance-expense)"
+                      : "var(--theme-surface)",
+                  color: tType === k ? "#ffffff" : "var(--theme-ink)",
+                }}
+              >
+                {k === "expense" ? "Mẫu Chi tiêu" : "Mẫu Thu nhập"}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-semibold mb-1" style={{ color: "var(--theme-muted)" }}>
+                Tên nút ghi nhanh
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="VD: Cà phê sáng"
+                value={tName}
+                onChange={(e) => setTName(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl text-sm border outline-none"
+                style={{ backgroundColor: "var(--theme-surface)", borderColor: "var(--theme-border)" }}
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold mb-1" style={{ color: "var(--theme-muted)" }}>
+                Số tiền (VNĐ)
+              </label>
+              <input
+                type="number"
+                inputMode="numeric"
+                required
+                placeholder="35000"
+                value={tAmount}
+                onChange={(e) => setTAmount(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl text-sm font-bold tabular-nums border outline-none"
+                style={{ backgroundColor: "var(--theme-surface)", borderColor: "var(--theme-border)" }}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-semibold mb-1" style={{ color: "var(--theme-muted)" }}>
+                Ví mặc định
+              </label>
+              <select
+                value={tWalletId}
+                onChange={(e) => setTWalletId(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl text-xs font-semibold border outline-none"
+                style={{ backgroundColor: "var(--theme-surface)", borderColor: "var(--theme-border)" }}
+              >
+                {wallets.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold mb-1" style={{ color: "var(--theme-muted)" }}>
+                Hạng mục
+              </label>
+              <select
+                value={tCatId}
+                onChange={(e) => setTCatId(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl text-xs font-semibold border outline-none"
+                style={{ backgroundColor: "var(--theme-surface)", borderColor: "var(--theme-border)" }}
+              >
+                {categories
+                  .filter((c) => c.kind === tType)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.parentId ? `↳ ${c.name}` : c.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold mb-1" style={{ color: "var(--theme-muted)" }}>
+              Ghi chú tự điền (tùy chọn)
+            </label>
+            <input
+              type="text"
+              placeholder="Để trống sẽ dùng tên nút"
+              value={tNote}
+              onChange={(e) => setTNote(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl text-sm border outline-none"
+              style={{ backgroundColor: "var(--theme-surface)", borderColor: "var(--theme-border)" }}
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold mb-1.5" style={{ color: "var(--theme-muted)" }}>
+              Chọn biểu tượng (Icon)
+            </label>
+            <div className="grid grid-cols-8 gap-1.5">
+              {TEMPLATE_ICONS.map((iconName) => {
+                const active = tIcon === iconName;
+                return (
+                  <button
+                    key={iconName}
+                    type="button"
+                    onClick={() => setTIcon(iconName)}
+                    aria-label={iconName}
+                    className="aspect-square rounded-xl flex items-center justify-center border transition-all"
+                    style={{
+                      backgroundColor: active ? "var(--theme-primary)" : "var(--theme-surface)",
+                      color: active ? "var(--theme-on-primary)" : "var(--theme-ink)",
+                      borderColor: active ? "var(--theme-primary)" : "transparent",
+                    }}
+                  >
+                    <AppIcon name={iconName} className="w-4 h-4" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <button
             type="submit"
             className="w-full py-3.5 rounded-2xl font-bold text-sm"
             style={{ backgroundColor: "var(--theme-primary)", color: "var(--theme-on-primary)" }}
           >
-            Lưu Mẫu 1 chạm
+            {editingTemplateId ? "Lưu thay đổi mẫu" : "Lưu Mẫu 1 chạm"}
           </button>
         </form>
       </BottomSheet>
