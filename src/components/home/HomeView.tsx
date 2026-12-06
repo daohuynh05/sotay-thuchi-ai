@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   Plane,
   SlidersHorizontal,
   Sparkles,
@@ -52,7 +53,7 @@ interface HomeViewProps {
   events: TravelEvent[];
   quickTemplates: QuickTemplate[];
   settings: AppSettings;
-  onOpenAiEntry: (mode: "chat" | "scan") => void;
+  onOpenAiEntry: (mode: "chat" | "scan" | "file") => void;
   onOpenAiAdvisor: () => void;
   onEditTransaction: (tx: Transaction) => void;
   onNavigateTab: (tab: "transactions" | "analytics" | "budgets" | "settings") => void;
@@ -251,29 +252,37 @@ export function HomeView({
               </div>
 
               {/* Quick AI Action Bar */}
-              <div className="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-white/20">
+              <div className="grid grid-cols-4 gap-1.5 mt-4 pt-3 border-t border-white/20">
                 <button
                   type="button"
                   onClick={() => onOpenAiEntry("chat")}
-                  className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-xs font-bold transition-colors"
+                  className="flex items-center justify-center gap-1 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-[11px] font-bold transition-colors"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  AI Nhập
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  Chat
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenAiEntry("scan")}
-                  className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-xs font-bold transition-colors"
+                  className="flex items-center justify-center gap-1 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-[11px] font-bold transition-colors"
                 >
-                  <Camera className="w-3.5 h-3.5" />
-                  Quét Bill
+                  <Camera className="w-3.5 h-3.5 shrink-0" />
+                  Ảnh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenAiEntry("file")}
+                  className="flex items-center justify-center gap-1 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-[11px] font-bold transition-colors"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                  CSV
                 </button>
                 <button
                   type="button"
                   onClick={onOpenAiAdvisor}
-                  className="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-xs font-bold transition-colors"
+                  className="flex items-center justify-center gap-1 py-2 rounded-xl bg-white/20 hover:bg-white/30 text-[11px] font-bold transition-colors"
                 >
-                  <Bot className="w-3.5 h-3.5" />
+                  <Bot className="w-3.5 h-3.5 shrink-0" />
                   Hỏi AI
                 </button>
               </div>

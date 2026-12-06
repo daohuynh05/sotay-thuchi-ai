@@ -6,6 +6,7 @@ import {
   BarChart3,
   BookOpen,
   Camera,
+  FileSpreadsheet,
   Home,
   PenLine,
   Plus,
@@ -22,7 +23,7 @@ import { AnalyticsView } from "@/components/analytics/AnalyticsView";
 import { BudgetsView } from "@/components/budgets/BudgetsView";
 import { SettingsView } from "@/components/settings/SettingsView";
 import { TransactionSheet } from "@/components/transactions/TransactionSheet";
-import { AiQuickEntrySheet } from "@/components/ai/AiQuickEntrySheet";
+import { AiQuickEntrySheet, type AiEntryMode } from "@/components/ai/AiQuickEntrySheet";
 import { AiAdvisorSheet } from "@/components/ai/AiAdvisorSheet";
 import type { Transaction } from "@/lib/types";
 
@@ -34,7 +35,7 @@ function MainAppContent() {
   const [txSheetOpen, setTxSheetOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [aiQuickOpen, setAiQuickOpen] = useState(false);
-  const [aiQuickMode, setAiQuickMode] = useState<"chat" | "scan">("chat");
+  const [aiQuickMode, setAiQuickMode] = useState<AiEntryMode>("chat");
   const [aiAdvisorOpen, setAiAdvisorOpen] = useState(false);
   const [fabMenuOpen, setFabMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -257,11 +258,24 @@ function MainAppContent() {
                 setAiQuickMode("scan");
                 setAiQuickOpen(true);
               }}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold"
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-bold"
               style={{ backgroundColor: "var(--theme-surface)" }}
             >
               <Camera className="w-3.5 h-3.5" style={{ color: "var(--theme-primary)" }} />
-              Quét Bill
+              Ảnh
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFabMenuOpen(false);
+                setAiQuickMode("file");
+                setAiQuickOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-bold"
+              style={{ backgroundColor: "var(--theme-surface)" }}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" style={{ color: "var(--theme-primary)" }} />
+              CSV
             </button>
           </div>
         ) : null}
