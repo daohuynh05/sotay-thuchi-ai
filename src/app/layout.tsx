@@ -5,6 +5,13 @@ export const metadata: Metadata = {
   title: "Sổ Tay Thu Chi AI — Quản lý tài chính cá nhân & gia đình",
   description:
     "Ứng dụng web PWA quản lý thu chi Local-first tích hợp Gemini AI, siêu tùy biến đa theme kèm Illustration và báo cáo Dual biến động nhiều tháng.",
+  icons: {
+    icon: [
+      { url: "/favicon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
@@ -50,8 +57,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <meta name="color-scheme" content="light dark" />
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
-        <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-        <link rel="apple-touch-icon" href="/icon.svg" />
+        <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+        <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+        <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
       </head>
       <body className="antialiased selection:bg-emerald-500/20">{children}</body>
     </html>
